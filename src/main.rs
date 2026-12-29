@@ -697,6 +697,15 @@ fn run() -> wry::Result<()> {
 }
 
 fn main() {
+    // Reduce el consumo de RAM y procesos en segundo plano de WebView2.
+    #[cfg(target_os = "windows")]
+    {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync",
+        );
+    }
+
     if let Err(err) = run() {
         let msg = format!(
             "No se pudo iniciar RustLite Browser.\n\n\
