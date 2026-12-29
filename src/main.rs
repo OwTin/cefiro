@@ -737,7 +737,7 @@ fn start_ram_autocleaner() {
     std::thread::spawn(|| {
         let target = "msedgewebview2.exe";
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(15));
+            std::thread::sleep(std::time::Duration::from_secs(5));
             unsafe {
                 EmptyWorkingSet(GetCurrentProcess());
 
@@ -793,7 +793,7 @@ fn main() {
     {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync --disable-gpu-shader-disk-cache --enable-features=HighEfficiencyModeAvailable,TabDiscarding --js-flags=--max-old-space-size=384",
+            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync --disable-gpu-shader-disk-cache --enable-features=HighEfficiencyModeAvailable,TabDiscarding --js-flags=--max-old-space-size=192",
         );
         start_ram_autocleaner();
     }
