@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Nueva pestaña</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: #111317;
+    color: #e6e9ef;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    gap: 24px;
+  }
+  h1 {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+    color: #f0f3f8;
+  }
+  h1 span { color: #6aa9ff; }
+  p.sub {
+    margin-top: -16px;
+    color: #8b93a6;
+    font-size: 13px;
+  }
+  form {
+    width: 100%;
+    max-width: 540px;
+  }
+  input {
+    width: 100%;
+    height: 44px;
+    padding: 0 18px;
+    border: 1px solid #2c313c;
+    border-radius: 22px;
+    background: #1b1e25;
+    color: #e6e9ef;
+    font-size: 14px;
+    outline: none;
+  }
+  input:focus { border-color: #6aa9ff; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(105px, 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 540px;
+  }
+  button.card {
+    padding: 12px 10px;
+    border: 1px solid #252933;
+    border-radius: 10px;
+    background: #181b22;
+    color: #d8dde8;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  button.card:hover {
+    border-color: #6aa9ff;
+    background: #20242e;
+  }
+</style>
+</head>
+<body>
+  <h1>Cé<span>firo</span></h1>
+  <p class="sub">Navegador ligero nativo en Rust + WebView2</p>
+
+  <form id="searchForm">
+    <input id="q" type="text" placeholder="Buscar en DuckDuckGo o escribir una dirección..." autofocus />
+  </form>
+
+  <div class="grid">
+    <button class="card" data-url="https://duckduckgo.com/">DuckDuckGo</button>
+    <button class="card" data-url="https://es.wikipedia.org/">Wikipedia</button>
+    <button class="card" data-url="https://github.com/">GitHub</button>
+    <button class="card" data-url="https://www.rust-lang.org/es">Rust</button>
+  </div>
+
+<script>
+  const navigate = (url) => {
+    window.ipc.postMessage(JSON.stringify({ type: "navigate", url }));
+  };
+
+  document.getElementById("searchForm").onsubmit = (e) => {
+    e.preventDefault();
+    const val = document.getElementById("q").value.trim();
+    if (val) navigate(val);
+  };
+
+  document.querySelectorAll("button.card").forEach((btn) => {
+    btn.onclick = () => navigate(btn.dataset.url);
+  });
+</script>
+</body>
+</html>
