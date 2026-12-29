@@ -696,19 +696,111 @@ fn run() -> wry::Result<()> {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn start_ram_autocleaner() {
+    use core::ffi::c_void;
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const MAX_PATH: usize = 260;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
+        fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> *mut c_void;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+
+    #[link(name = "psapi")]
+    extern "system" {
+        fn EmptyWorkingSet(h_process: *mut c_void) -> i32;
+    }
+
+    std::thread::spawn(|| {
+        let target = "msedgewebview2.exe";
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            unsafe {
+                EmptyWorkingSet(GetCurrentProcess());
+
+                let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                if snap.is_null() || snap as isize == -1 {
+                    continue;
+                }
+                let mut entry = ProcessEntry32W {
+                    dw_size: core::mem::size_of::<ProcessEntry32W>() as u32,
+                    cnt_usage: 0,
+                    th32_process_id: 0,
+                    th32_default_heap_id: 0,
+                    th32_module_id: 0,
+                    cnt_threads: 0,
+                    th32_parent_process_id: 0,
+                    pc_pri_class_base: 0,
+                    dw_flags: 0,
+                    sz_exe_file: [0; MAX_PATH],
+                };
+                if Process32FirstW(snap, &mut entry) != 0 {
+                    loop {
+                        let len = entry
+                            .sz_exe_file
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(MAX_PATH);
+                        let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+                        if name.eq_ignore_ascii_case(target) {
+                            let h = OpenProcess(
+                                PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+                                0,
+                                entry.th32_process_id,
+                            );
+                            if !h.is_null() {
+                                EmptyWorkingSet(h);
+                                CloseHandle(h);
+                            }
+                        }
+                        if Process32NextW(snap, &mut entry) == 0 {
+                            break;
+                        }
+                    }
+                }
+                CloseHandle(snap);
+            }
+        }
+    });
+}
+
 fn main() {
     // Reduce el consumo de RAM y procesos en segundo plano de WebView2.
     #[cfg(target_os = "windows")]
     {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync",
+            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync --disable-gpu-shader-disk-cache --enable-features=HighEfficiencyModeAvailable,TabDiscarding --js-flags=--max-old-space-size=384",
         );
+        start_ram_autocleaner();
     }
 
     if let Err(err) = run() {
         let msg = format!(
-            "No se pudo iniciar RustLite Browser.\n\n\
+            "No se pudo iniciar Céfiro.\n\n\
              Detalle: {err}\n\n\
              Verifica que Microsoft Edge WebView2 Runtime esté instalado correctamente en Windows."
         );
