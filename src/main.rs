@@ -704,6 +704,8 @@ fn start_ram_autocleaner() {
     const PROCESS_QUERY_INFORMATION: u32 = 0x0400;
     const PROCESS_SET_QUOTA: u32 = 0x0100;
     const MAX_PATH: usize = 260;
+    // Límite estricto de 250 MB (activamos recorte suave desde 235 MB para no pasarnos).
+    const RAM_LIMIT_BYTES: usize = 235 * 1024 * 1024;
 
     #[repr(C)]
     struct ProcessEntry32W {
@@ -719,6 +721,20 @@ fn start_ram_autocleaner() {
         sz_exe_file: [u16; MAX_PATH],
     }
 
+    #[repr(C)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
@@ -727,73 +743,105 @@ fn start_ram_autocleaner() {
         fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> *mut c_void;
         fn CloseHandle(h_object: *mut c_void) -> i32;
         fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentProcessId() -> u32;
+        fn SetProcessWorkingSetSizeEx(
+            h_process: *mut c_void,
+            dw_minimum_working_set_size: usize,
+            dw_maximum_working_set_size: usize,
+            flags: u32,
+        ) -> i32;
     }
 
     #[link(name = "psapi")]
     extern "system" {
         fn EmptyWorkingSet(h_process: *mut c_void) -> i32;
+        fn GetProcessMemoryInfo(
+            process: *mut c_void,
+            ppsmem_counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    unsafe fn working_set_bytes(h: *mut c_void) -> usize {
+        let mut pmc = core::mem::zeroed::<ProcessMemoryCounters>();
+        pmc.cb = core::mem::size_of::<ProcessMemoryCounters>() as u32;
+        if GetProcessMemoryInfo(h, &mut pmc, pmc.cb) != 0 {
+            pmc.working_set_size
+        } else {
+            0
+        }
     }
 
     std::thread::spawn(|| {
         let target = "msedgewebview2.exe";
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(5));
-            unsafe {
-                EmptyWorkingSet(GetCurrentProcess());
+        let my_pid = unsafe { GetCurrentProcessId() };
+        // Esperamos 4 s tras el arranque para no frenar la apertura inicial.
+        std::thread::sleep(std::time::Duration::from_secs(4));
 
+        loop {
+            unsafe {
                 let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-                if snap.is_null() || snap as isize == -1 {
-                    continue;
-                }
-                let mut entry = ProcessEntry32W {
-                    dw_size: core::mem::size_of::<ProcessEntry32W>() as u32,
-                    cnt_usage: 0,
-                    th32_process_id: 0,
-                    th32_default_heap_id: 0,
-                    th32_module_id: 0,
-                    cnt_threads: 0,
-                    th32_parent_process_id: 0,
-                    pc_pri_class_base: 0,
-                    dw_flags: 0,
-                    sz_exe_file: [0; MAX_PATH],
-                };
-                if Process32FirstW(snap, &mut entry) != 0 {
-                    loop {
-                        let len = entry
-                            .sz_exe_file
-                            .iter()
-                            .position(|&c| c == 0)
-                            .unwrap_or(MAX_PATH);
-                        let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
-                        if name.eq_ignore_ascii_case(target) {
-                            let h = OpenProcess(
-                                PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
-                                0,
-                                entry.th32_process_id,
-                            );
-                            if !h.is_null() {
-                                EmptyWorkingSet(h);
-                                CloseHandle(h);
+                if !snap.is_null() && snap as isize != -1 {
+                    let mut total_bytes = working_set_bytes(GetCurrentProcess());
+                    let mut handles: Vec<*mut c_void> = Vec::new();
+
+                    let mut entry = core::mem::zeroed::<ProcessEntry32W>();
+                    entry.dw_size = core::mem::size_of::<ProcessEntry32W>() as u32;
+
+                    if Process32FirstW(snap, &mut entry) != 0 {
+                        loop {
+                            let len = entry
+                                .sz_exe_file
+                                .iter()
+                                .position(|&c| c == 0)
+                                .unwrap_or(MAX_PATH);
+                            let name = String::from_utf16_lossy(&entry.sz_exe_file[..len]);
+                            if name.eq_ignore_ascii_case(target)
+                                && (entry.th32_parent_process_id == my_pid || entry.th32_process_id != my_pid)
+                            {
+                                let h = OpenProcess(
+                                    PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+                                    0,
+                                    entry.th32_process_id,
+                                );
+                                if !h.is_null() {
+                                    total_bytes = total_bytes.saturating_add(working_set_bytes(h));
+                                    handles.push(h);
+                                }
+                            }
+                            if Process32NextW(snap, &mut entry) == 0 {
+                                break;
                             }
                         }
-                        if Process32NextW(snap, &mut entry) == 0 {
-                            break;
+                    }
+                    CloseHandle(snap);
+
+                    // Solo recorta RAM si el total supera ~235 MB, evitando lag en uso normal.
+                    if total_bytes > RAM_LIMIT_BYTES {
+                        let _ = EmptyWorkingSet(GetCurrentProcess());
+                        let _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
+                        for h in &handles {
+                            let _ = EmptyWorkingSet(*h);
                         }
                     }
+
+                    for h in handles {
+                        CloseHandle(h);
+                    }
                 }
-                CloseHandle(snap);
             }
+            std::thread::sleep(std::time::Duration::from_secs(6));
         }
     });
 }
 
 fn main() {
-    // Reduce el consumo de RAM y procesos en segundo plano de WebView2.
+    // Optimiza velocidad de arranque/búsqueda y limita WebView2 por debajo de 250 MB de RAM.
     #[cfg(target_os = "windows")]
     {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--process-per-site --renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync --disable-gpu-shader-disk-cache --enable-features=HighEfficiencyModeAvailable,TabDiscarding --js-flags=--max-old-space-size=192",
+            "--process-per-site --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-default-apps --disable-extensions --disable-sync --enable-features=HighEfficiencyModeAvailable,TabDiscarding --js-flags=--max-old-space-size=128",
         );
         start_ram_autocleaner();
     }
