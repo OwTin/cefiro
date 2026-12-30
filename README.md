@@ -10,7 +10,7 @@ Escrita en **Rust** (`tao` + `wry` sobre **WebView2** nativo) con un ejecutable 
 - **Selector de buscador integrado:** cambia al instante entre **Google**, **DuckDuckGo**, **Bing** y **Brave**.
 - **Escudo antirastreadores calibrable (4 niveles):** `Off`, `Suave`, `Medio` y `Estricto`, con contador en vivo.
 - **Filtro ligero para YouTube:** oculta banners/overlays publicitarios, silencia y adelanta anuncios de video, y pulsa *Saltar* automáticamente.
-- **Autolimpiador de RAM:** recorte cada 5 segundos con `EmptyWorkingSet` y tope de memoria JS (`192 MB`) para mantener el consumo bajo control.
+- **Autolimpiador de RAM (< 250 MB):** monitorea el consumo real y recorta memoria inactiva automáticamente al acercarse a **250 MB**, con tope de memoria JS (`128 MB`) y arranque rápido.
 - **Marcadores persistentes:** guardados localmente en `%APPDATA%\rust-mini-browser\bookmarks.json`.
 - **Disponible en versión Portable e Instalador (Setup).**
 
