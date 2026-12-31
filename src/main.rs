@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    window::{Fullscreen, Window, WindowBuilder},
 };
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
@@ -22,6 +22,20 @@ const TOOLBAR_HTML: &str = include_str!("toolbar.html");
 const NEWTAB_HTML: &str = include_str!("newtab.html");
 const TOOLBAR_HEIGHT: f64 = 88.0;
 const NEW_TAB_URL: &str = "about:newtab";
+
+/// Sincroniza la pantalla completa HTML5 (YouTube, reproductores, etc.) con la ventana nativa.
+const FULLSCREEN_SYNC_JS: &str = r#"
+(() => {
+  const notify = () => {
+    const enabled = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    try {
+      window.ipc.postMessage(JSON.stringify({ type: "set_fullscreen", enabled }));
+    } catch (_) {}
+  };
+  document.addEventListener("fullscreenchange", notify, true);
+  document.addEventListener("webkitfullscreenchange", notify, true);
+})();
+"#;
 
 /// Script ligero para YouTube: oculta banners/overlays publicitarios y acelera/salta anuncios
 /// cuando el escudo está activo en nivel Medio (2) o Estricto (3).
@@ -147,6 +161,7 @@ enum IpcCommand {
     RemoveBookmark { url: String },
     SetShieldLevel { level: u8 },
     SetSearchEngine { engine: String },
+    SetFullscreen { enabled: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +189,7 @@ struct BrowserState {
     shield_level: Rc<Cell<u8>>,
     blocked_count: u64,
     search_engine: String,
+    is_fullscreen: bool,
 }
 
 impl BrowserState {
@@ -369,6 +385,31 @@ fn content_rect(window: &Window) -> Rect {
     }
 }
 
+fn full_content_rect(window: &Window) -> Rect {
+    let (w, h) = logical_window_size(window);
+    Rect {
+        position: LogicalPosition::new(0.0, 0.0).into(),
+        size: LogicalSize::new(w, h).into(),
+    }
+}
+
+fn apply_layout(window: &Window, toolbar: &WebView, state: &BrowserState) {
+    if state.is_fullscreen {
+        let _ = toolbar.set_visible(false);
+        let rect = full_content_rect(window);
+        for tab in &state.tabs {
+            let _ = tab.webview.set_bounds(rect);
+        }
+    } else {
+        let _ = toolbar.set_visible(true);
+        let _ = toolbar.set_bounds(toolbar_rect(window));
+        let rect = content_rect(window);
+        for tab in &state.tabs {
+            let _ = tab.webview.set_bounds(rect);
+        }
+    }
+}
+
 fn build_tab_webview(
     id: u64,
     url: &str,
@@ -386,6 +427,7 @@ fn build_tab_webview(
     let mut builder = WebViewBuilder::new()
         .with_bounds(content_rect(window))
         .with_devtools(cfg!(debug_assertions))
+        .with_initialization_script(FULLSCREEN_SYNC_JS)
         .with_initialization_script(YOUTUBE_AD_JS)
         .with_ipc_handler(move |req| {
             if let Ok(cmd) = serde_json::from_str::<IpcCommand>(req.body()) {
@@ -549,6 +591,7 @@ fn run() -> wry::Result<()> {
         shield_level: Rc::new(Cell::new(2)),
         blocked_count: 0,
         search_engine: "google".to_string(),
+        is_fullscreen: false,
     };
 
     let initial_url = std::env::args()
@@ -566,11 +609,7 @@ fn run() -> wry::Result<()> {
                     *control_flow = ControlFlow::Exit;
                 }
                 WindowEvent::Resized(_) => {
-                    let _ = toolbar.set_bounds(toolbar_rect(&window));
-                    let rect = content_rect(&window);
-                    for tab in &state.tabs {
-                        let _ = tab.webview.set_bounds(rect);
-                    }
+                    apply_layout(&window, &toolbar, &state);
                 }
                 _ => {}
             },
@@ -658,6 +697,15 @@ fn run() -> wry::Result<()> {
                             if matches!(engine.as_str(), "google" | "duckduckgo" | "bing" | "brave") {
                                 state.search_engine = engine;
                             }
+                        }
+                        IpcCommand::SetFullscreen { enabled } => {
+                            state.is_fullscreen = enabled;
+                            if enabled {
+                                window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                            } else {
+                                window.set_fullscreen(None);
+                            }
+                            apply_layout(&window, &toolbar, &state);
                         }
                     }
                     push_ui_state(&toolbar, &state, &window);
