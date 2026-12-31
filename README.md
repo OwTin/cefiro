@@ -18,7 +18,6 @@ Escrita en **Rust** (`tao` + `wry` sobre **WebView2** nativo) con un ejecutable 
 Proyecto ligero en **Kotlin + Android WebView** (sin librerías pesadas) con:
 - **Mismo escudo calibrable (4 niveles):** `Off`, `Suave`, `Medio` y `Estricto` interceptando peticiones de red en vivo.
 - **Filtro ligero para YouTube** y **selector de buscador** (**Google**, **DuckDuckGo**, **Bing** y **Brave**).
-- **Icono oficial de Céfiro** en tonos rosa y morado oscuro.
 
 Para compilar el `.apk`: abre la carpeta `android/` en **Android Studio** y ejecuta *Build → Build APK(s)*.
 
